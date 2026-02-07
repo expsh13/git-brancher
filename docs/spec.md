@@ -81,8 +81,10 @@ Create branch? (y/N): y
   - 許容色: `default`, `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, `gray`
   - 許容色以外が指定された場合は **警告を表示してデフォルトにフォールバック**
   - 設定ファイルが読み込めない場合は **エラーを表示して終了**
-- ベースブランチ禁止ルールに対応する（glob パターン）
+  - ベースブランチ禁止ルールに対応する（glob パターン）
   - glob は `*`（任意の文字列）と `?`（任意の1文字）のみをサポートする
+  - 色名は **小文字化して評価**する
+  - 空文字や未指定の場合は **`default` 扱い**とする
 
 ### 例（案A: シンプル）
 
@@ -117,6 +119,7 @@ color = "default"
 
 - ブランチ種別がないため、**設定ファイル作成を促して終了**する
   - 例: `Config not found. Please create .git-brancher.toml to define branch types.`
+  - 終了コードは **1** を返す
 
 ---
 
@@ -144,22 +147,26 @@ git rev-parse --is-inside-work-tree
 - `git for-each-ref` を用いてブランチ一覧を取得する
 - 対象は **ローカルブランチ** と **`origin/*` のリモートブランチ**
 - `origin/HEAD` のようなシンボリック参照は除外する
+  - 除外条件は **表示名が `origin/HEAD` のもの**
 - `disallow_base` に一致するブランチは **一覧に表示するが無効化**する（glob 判定）
+  - glob 判定対象は **表示名（`refname:short`）**
   - 無効なブランチは **グレー表示**で区別する
-  - 選択された場合は **理由メッセージを表示して再選択**させる
+  - 選択された場合は **理由メッセージを表示**し、Enter で一覧に戻して再選択させる
   - 念のため、選択確定時にも `disallow_base` に一致していないか再チェックする
 - リモートブランチは `origin/*` の表示のまま選択する（正規化しない）
-  - `origin/*` をベースに選ぶ場合も、`git switch -c <new> origin/<base>` で作成される
+  - ベース指定は **選択した表示名をそのまま使う**（`origin/` を重ねて付与しない）
+  - 例: `origin/foo` を選んだ場合は `git switch -c <new> origin/foo`
   - リモート参照が存在しない場合は Git のエラーを表示して終了する
-- **現在のブランチ**は一覧の先頭に固定表示し、**緑色で強調**する（`git branch` の表示イメージ）
+- **現在のブランチ**は一覧の先頭に固定表示し、**`*` を付けて緑色で強調**する（`git branch` の表示イメージ）
   - 現在ブランチの取得は `git symbolic-ref --quiet --short HEAD` を使用する
   - detached HEAD の場合は先頭ハイライトなしで続行する
-  - 現在ブランチが `disallow_base` に一致する場合は **グレー表示**を優先し、無効化する
+  - 現在ブランチが `disallow_base` に一致する場合は **先頭固定は維持**し、**`*` を付けた上でグレー表示**で無効化する
+- それ以外の一覧は **名前順（`refname` ソート）**で安定表示する
 
-### 取得例
+### 取得例（ソートあり）
 
 ```bash
-git for-each-ref --format='%(refname:short)' refs/heads refs/remotes/origin
+git for-each-ref --sort=refname --format='%(refname:short)' refs/heads refs/remotes/origin
 ```
 
 ---
@@ -168,6 +175,8 @@ git for-each-ref --format='%(refname:short)' refs/heads refs/remotes/origin
 
 - `{input}` は単一入力だが、スラッシュを含めた文字列を許容
   - 例: `release/{input}` + `1.0/bug` → `release/1.0/bug`
+- `{input}` は **前後の空白をトリム**する
+- トリム後に空文字の場合は **エラーとして再入力**させる
 - Git のブランチ名規則に反する文字列はエラーとする（バリデーション必須）
 
 ### バリデーション方針
@@ -182,6 +191,8 @@ git for-each-ref --format='%(refname:short)' refs/heads refs/remotes/origin
 git show-ref --verify --quiet refs/heads/<branch-name>
 ```
 
+- 衝突チェックは **ローカル（`refs/heads/*`）のみ** とし、リモートの同名は許容する
+
 ---
 
 ## ブランチ作成コマンド仕様
@@ -190,7 +201,8 @@ git show-ref --verify --quiet refs/heads/<branch-name>
 
 - 選択した「チェックアウト元ブランチ」から新規ブランチを作成してチェックアウトする
 - 作成前に最終名を表示し、ユーザー確認後に実行する
-- 作業ツリーに変更がある場合は Git の判定に従い、失敗時はエラーを表示する
+- 作業ツリーの事前チェックは行わず、Git の判定に従い、失敗時はエラーを表示する
+- 基本は `git switch` を使用し、使用不可の場合のみ `git checkout` にフォールバックする
 
 ### 実行コマンド（基本）
 
@@ -203,6 +215,10 @@ git switch -c <new-branch> <base-branch>
 ```bash
 git checkout -b <new-branch> <base-branch>
 ```
+
+### 互換判定
+
+- `git switch -h` が成功するかで判定する
 
 ---
 
